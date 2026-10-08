@@ -60,6 +60,24 @@ STRINGS = {
         "planetary_notes": "Planetary notes",
         "natal_notes": "Natal compatibility",
         "flags": "Flags",
+        "no_windows": "No Muhūrta windows in this search.",
+        "empty_hard_filtered": (
+            "Almost every sample was removed before a chart was scored. "
+            "Typical removals: an occupied 8th house, avoided Tārā (1, 3, 5, 7), "
+            "Janma Nakṣatra, Viṣṭi, Vyatipāta, and Vaidhṛti. Widen the days or the hours."
+        ),
+        "empty_duration": (
+            "Charts were scored, then every window shorter than {minutes} minutes was dropped. "
+            "Lower the minimum duration, or widen the hours."
+        ),
+        "empty_generic": (
+            "Nothing in this day and hour range survived ranking. "
+            "Widen the days or the practical hours."
+        ),
+        "scan_stats": (
+            "Samples {samples} · hard-filtered {hard_filtered} · "
+            "Lagna evaluations {lagna_evaluations} · RAG embeddings {embedding_calls}"
+        ),
     },
     "es": {
         "page_title": "Muhūrta Intelligence",
@@ -120,17 +138,146 @@ STRINGS = {
         "planetary_notes": "Notas planetarias",
         "natal_notes": "Compatibilidad natal",
         "flags": "Marcas",
+        "no_windows": "No hay ventanas de Muhūrta en esta búsqueda.",
+        "empty_hard_filtered": (
+            "Casi todas las muestras se eliminaron antes de valorar la carta. "
+            "Suelen caer por casa 8 ocupada, Tārā evitada (1, 3, 5, 7), "
+            "Nakṣatra Janma, Viṣṭi, Vyatipāta y Vaidhṛti. Amplía los días o las horas."
+        ),
+        "empty_duration": (
+            "Se valoraron cartas y luego se descartó toda ventana de menos de {minutes} minutos. "
+            "Baja la duración mínima o amplía las horas."
+        ),
+        "empty_generic": (
+            "Nada en este rango de días y horas sobrevivió al ranking. "
+            "Amplía los días o el horario práctico."
+        ),
+        "scan_stats": (
+            "Muestras {samples} · filtradas {hard_filtered} · "
+            "evaluaciones de Lagna {lagna_evaluations} · embeddings RAG {embedding_calls}"
+        ),
     },
 }
 
 
-def format_local_window(start: str, end: str, timezone: str) -> str:
-    """Show a Muhūrta window on the city clock used by the hour selector."""
+MONTHS_ES = {
+    "January": "enero",
+    "February": "febrero",
+    "March": "marzo",
+    "April": "abril",
+    "May": "mayo",
+    "June": "junio",
+    "July": "julio",
+    "August": "agosto",
+    "September": "septiembre",
+    "October": "octubre",
+    "November": "noviembre",
+    "December": "diciembre",
+}
+
+
+def month_label(language: str, english_name: str) -> str:
+    if str(language).startswith("es"):
+        return MONTHS_ES.get(english_name, english_name)
+    return english_name
+
+
+def unique_choice_labels(items: list[dict], *keys: str) -> list[str]:
+    """Labels safe for a Streamlit selectbox. Duplicate city names stay distinct."""
+    raw: list[str] = []
+    for item in items:
+        label = ""
+        for key in keys:
+            label = str(item.get(key) or "").strip()
+            if label:
+                break
+        raw.append(label or "—")
+    totals: dict[str, int] = {}
+    for label in raw:
+        totals[label] = totals.get(label, 0) + 1
+    seen: dict[str, int] = {}
+    labels: list[str] = []
+    for item, label in zip(items, raw, strict=True):
+        if totals[label] == 1:
+            labels.append(label)
+            continue
+        seen[label] = seen.get(label, 0) + 1
+        extra = (
+            str(item.get("secondary_text") or "").strip()
+            or str(item.get("country") or "").strip()
+            or str(item.get("timezone") or "").strip()
+        )
+        if extra and extra not in label:
+            labels.append(f"{label} · {extra}")
+        else:
+            labels.append(f"{label} ({seen[label]})")
+    return _disambiguate(labels)
+
+
+def _disambiguate(labels: list[str]) -> list[str]:
+    totals: dict[str, int] = {}
+    for label in labels:
+        totals[label] = totals.get(label, 0) + 1
+    seen: dict[str, int] = {}
+    unique: list[str] = []
+    for label in labels:
+        if totals[label] == 1:
+            unique.append(label)
+            continue
+        seen[label] = seen.get(label, 0) + 1
+        unique.append(f"{label} ({seen[label]})")
+    return unique
+
+
+def format_local_window(
+    start: str,
+    end: str,
+    timezone: str,
+    *,
+    with_zone: bool = True,
+) -> str:
+    """Show a Muhūrta window on the city clock used by the hour selector.
+
+    A missing or unreadable timestamp falls back to the raw text so one bad
+    window cannot stop the rest of the list from rendering.
+    """
+    try:
+        clock = _clock_range(start, end, timezone)
+    except (TypeError, ValueError, KeyError, OSError):
+        raw_start = str(start).strip() if start else ""
+        raw_end = str(end).strip() if end else ""
+        if raw_start and raw_end:
+            clock = f"{raw_start} → {raw_end}"
+        else:
+            clock = raw_start or raw_end or "—"
+    if with_zone and timezone:
+        return f"{clock} ({timezone})"
+    return clock
+
+
+def window_option_label(rank: int, start: str, end: str, timezone: str) -> str:
+    return f"#{rank} · {format_local_window(start, end, timezone, with_zone=False)}"
+
+
+def empty_search_message(language: str, stats: dict, minimum_minutes: int) -> str:
+    samples = int(stats.get("samples") or 0)
+    hard = int(stats.get("hard_filtered") or 0)
+    lagna = int(stats.get("lagna_evaluations") or 0)
+    if samples > 0 and hard / samples >= 0.8:
+        return t(language, "empty_hard_filtered")
+    if lagna > 0:
+        return t(language, "empty_duration").format(minutes=int(minimum_minutes))
+    return t(language, "empty_generic")
+
+
+def _clock_range(start: str, end: str, timezone: str) -> str:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     def _parse(value: str) -> datetime:
-        text = (value or "").replace("Z", "+00:00")
+        text = str(value or "").strip().replace("Z", "+00:00")
+        if not text:
+            raise ValueError("empty timestamp")
         parsed = datetime.fromisoformat(text)
         if timezone and parsed.tzinfo is not None:
             return parsed.astimezone(ZoneInfo(timezone))
@@ -139,10 +286,8 @@ def format_local_window(start: str, end: str, timezone: str) -> str:
     start_local = _parse(start)
     end_local = _parse(end)
     if start_local.date() == end_local.date():
-        clock = f"{start_local:%Y-%m-%d %H:%M}–{end_local:%H:%M}"
-    else:
-        clock = f"{start_local:%Y-%m-%d %H:%M} → {end_local:%Y-%m-%d %H:%M}"
-    return f"{clock} ({timezone})" if timezone else clock
+        return f"{start_local:%Y-%m-%d %H:%M}–{end_local:%H:%M}"
+    return f"{start_local:%Y-%m-%d %H:%M} → {end_local:%Y-%m-%d %H:%M}"
 
 
 def t(language: str, key: str) -> str:

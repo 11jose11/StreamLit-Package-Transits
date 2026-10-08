@@ -7,8 +7,35 @@ import streamlit as st
 from api_client import get_health, post_json
 from config import MUHURTA_TIMEOUT, api_url
 from constants import MONTH_NAMES, MUHURTA_PURPOSES, NAKSHATRAS
-from muhurta_i18n import format_local_window, panchanga_flags, t, tithi_label
+from muhurta_i18n import (
+    empty_search_message,
+    format_local_window,
+    month_label,
+    panchanga_flags,
+    t,
+    tithi_label,
+    unique_choice_labels,
+    window_option_label,
+)
 from state import init_state
+
+
+def _candidate_rank(candidate: dict, fallback: int) -> int:
+    try:
+        rank = int(candidate.get("rank"))
+    except (TypeError, ValueError):
+        return fallback
+    return rank if rank > 0 else fallback
+
+
+def _note_line(items: list) -> str:
+    parts: list[str] = []
+    for item in items:
+        text = item.get("text") if isinstance(item, dict) else item
+        if text:
+            parts.append(str(text))
+    return "; ".join(parts)
+
 
 st.set_page_config(page_title="Muhūrta Intelligence", layout="wide")
 init_state()
@@ -47,11 +74,9 @@ if st.button(t(language, "search_city")):
 places = st.session_state.get("muhurta_places") or []
 hits = st.session_state.get("muhurta_geocode") or []
 if places:
-    labels = [item.get("label") or item.get("main_text") for item in places]
+    labels = unique_choice_labels(places, "label", "main_text")
     chosen_label = st.selectbox(" ", labels, label_visibility="collapsed")
-    suggestion = next(
-        item for item in places if (item.get("label") or item.get("main_text")) == chosen_label
-    )
+    suggestion = places[labels.index(chosen_label)]
     current = st.session_state.get("muhurta_location") or {}
     if current.get("place_id") != suggestion.get("place_id"):
         details = post_json(
@@ -62,11 +87,9 @@ if places:
         if details:
             st.session_state.muhurta_location = details
 elif hits:
-    labels = [item.get("label") or item.get("city") for item in hits]
+    labels = unique_choice_labels(hits, "label", "city")
     chosen = st.selectbox(" ", labels, label_visibility="collapsed")
-    st.session_state.muhurta_location = next(
-        item for item in hits if (item.get("label") or item.get("city")) == chosen
-    )
+    st.session_state.muhurta_location = hits[labels.index(chosen)]
 
 location = st.session_state.get("muhurta_location")
 if location:
@@ -91,7 +114,12 @@ natal = st.selectbox(t(language, "natal_nakshatra"), NAKSHATRAS, index=NAKSHATRA
 
 col_m, col_y = st.columns(2)
 with col_m:
-    month_name = st.selectbox(t(language, "month"), MONTH_NAMES, index=9)
+    month_name = st.selectbox(
+        t(language, "month"),
+        MONTH_NAMES,
+        index=9,
+        format_func=lambda name: month_label(language, name),
+    )
     month = MONTH_NAMES.index(month_name) + 1
 with col_y:
     year = st.number_input(t(language, "year"), min_value=1900, max_value=2100, value=2026, step=1)
@@ -120,7 +148,7 @@ st.caption(
     t(language, "days_range_caption").format(
         start=start_day,
         end=end_day,
-        month=month_name,
+        month=month_label(language, month_name),
     )
 )
 
@@ -136,8 +164,6 @@ if generate_disabled:
     st.info("Ephemeris is not configured.")
 
 if st.button(t(language, "go"), type="primary", disabled=generate_disabled):
-    st.session_state.muhurta_interpretation = None
-    st.session_state.muhurta_selected_rank = 1
     chosen = st.session_state.get("muhurta_location")
     if chosen is None and city_q.strip():
         hits = post_json("/v1/muhurta/geocode", {"query": city_q}, timeout=30) or []
@@ -172,18 +198,37 @@ if st.button(t(language, "go"), type="primary", disabled=generate_disabled):
             },
         }
         with st.spinner(t(language, "preparing")):
-            result = post_json("/v1/muhurta/search", payload, timeout=MUHURTA_TIMEOUT)
-            st.session_state.muhurta_result = result
+            fetched = post_json("/v1/muhurta/search", payload, timeout=MUHURTA_TIMEOUT)
+        if fetched is not None:
+            st.session_state.muhurta_interpretation = None
+            st.session_state.muhurta_selected_rank = 1
+            st.session_state.muhurta_result = fetched
 
 result = st.session_state.get("muhurta_result")
 if result:
-    st.success(t(language, "ready"))
     stats = result.get("scan_stats") or {}
+    candidates = result.get("candidates") or []
+    if candidates:
+        st.success(t(language, "ready"))
+    else:
+        st.warning(t(language, "no_windows"))
+        st.caption(
+            t(language, "days_range_caption").format(
+                start=start_day,
+                end=end_day,
+                month=month_label(language, month_name),
+            )
+        )
+        st.caption(t(language, "hours_range_caption").format(start=start_hour, end=end_hour))
+        st.info(empty_search_message(language, stats, int(min_duration)))
     if stats:
         st.caption(
-            f"Samples {stats.get('samples')} · hard-filtered {stats.get('hard_filtered')} · "
-            f"Lagna evaluations {stats.get('lagna_evaluations')} · "
-            f"RAG embeddings {stats.get('embedding_calls')}"
+            t(language, "scan_stats").format(
+                samples=stats.get("samples"),
+                hard_filtered=stats.get("hard_filtered"),
+                lagna_evaluations=stats.get("lagna_evaluations"),
+                embedding_calls=stats.get("embedding_calls"),
+            )
         )
     profile = result.get("profile") or {}
     if profile:
@@ -192,34 +237,47 @@ if result:
             f"Kāraka {profile.get('primary_karaka')} · "
             f"Vāra {', '.join(profile.get('favorable_vara') or []) or '—'}"
         )
-    candidates = result.get("candidates") or []
-    rank_options = [int(item.get("rank") or 0) for item in candidates]
-    if rank_options:
-        current_rank = st.session_state.get("muhurta_selected_rank") or rank_options[0]
-        if current_rank not in rank_options:
-            current_rank = rank_options[0]
-        selected = st.radio(
+    zone = (result.get("location") or {}).get("timezone") or ""
+    option_index = list(range(len(candidates)))
+    if option_index:
+        current_rank = st.session_state.get("muhurta_selected_rank") or _candidate_rank(
+            candidates[0], 1
+        )
+        selected_index = next(
+            (
+                index
+                for index, item in enumerate(candidates)
+                if _candidate_rank(item, index + 1) == current_rank
+            ),
+            0,
+        )
+        selected_index = st.radio(
             t(language, "select_candidate"),
-            rank_options,
-            index=rank_options.index(current_rank),
-            format_func=lambda rank: f"#{rank}",
+            option_index,
+            index=selected_index,
+            format_func=lambda index: window_option_label(
+                _candidate_rank(candidates[index], index + 1),
+                candidates[index].get("start_time") or "",
+                candidates[index].get("end_time") or "",
+                zone,
+            ),
             horizontal=True,
         )
-        st.session_state.muhurta_selected_rank = selected
-    for candidate in candidates:
-        rank = candidate.get("rank")
+        st.session_state.muhurta_selected_rank = _candidate_rank(
+            candidates[selected_index], selected_index + 1
+        )
+    for index, candidate in enumerate(candidates):
+        rank = _candidate_rank(candidate, index + 1)
         highlight = rank == st.session_state.get("muhurta_selected_rank")
         container = st.container(border=True)
         with container:
-            zone = (result.get("location") or {}).get("timezone") or ""
-            title = (
-                f"#{rank}  "
-                f"{format_local_window(candidate.get('start_time') or '', candidate.get('end_time') or '', zone)}"
+            window = format_local_window(
+                candidate.get("start_time") or "",
+                candidate.get("end_time") or "",
+                zone,
             )
-            if highlight:
-                st.markdown(f"**{title}**")
-            else:
-                st.markdown(title)
+            title = f"\\#{rank} · {window}"
+            st.markdown(f"**{title}**" if highlight else title)
             panch = candidate.get("panchanga") or {}
             hora = candidate.get("hora") or {}
             chart = candidate.get("chart") or {}
@@ -263,15 +321,13 @@ if result:
                 st.json(candidate)
             if candidate.get("hard_failures"):
                 st.error(
-                    t(language, "hard_failures")
-                    + ": "
-                    + "; ".join(item.get("text") for item in candidate["hard_failures"])
+                    t(language, "hard_failures") + ": " + _note_line(candidate["hard_failures"])
                 )
             elif candidate.get("warnings"):
                 st.warning(
                     t(language, "warnings")
                     + ": "
-                    + "; ".join(item.get("text") for item in candidate["warnings"][:4])
+                    + _note_line(candidate["warnings"][:4])
                 )
 
 st.divider()
@@ -290,7 +346,8 @@ if st.button(t(language, "interpret"), disabled=interpret_disabled):
             },
             timeout=MUHURTA_TIMEOUT,
         )
-        st.session_state.muhurta_interpretation = explained
+        if explained is not None:
+            st.session_state.muhurta_interpretation = explained
 
 interpretation = st.session_state.get("muhurta_interpretation")
 if interpretation is None:

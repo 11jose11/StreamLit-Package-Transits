@@ -174,7 +174,6 @@ def flatten_rules(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "Direction": fact.get("direction") or "—",
                     "Gati": format_gati(fact.get("gati")),
                     "Retrieved rule": "(none)",
-                    "Source": "—",
                     "Similarity score": "—",
                 }
             )
@@ -191,7 +190,6 @@ def flatten_rules(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "Direction": fact.get("direction") or "—",
                     "Gati": format_gati(fact.get("gati")),
                     "Retrieved rule": preview,
-                    "Source": rule.get("source") or rule.get("document_name") or "—",
                     "Similarity score": format_score(score),
                 }
             )

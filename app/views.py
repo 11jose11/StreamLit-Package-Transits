@@ -71,9 +71,7 @@ def render_rule_meanings(rules: list[dict[str, Any]]) -> None:
                 st.info("No knowledge-base chunks for this transit.")
                 continue
             for rule in retrieved:
-                source = rule.get("source") or rule.get("document_name") or "—"
                 st.markdown(rule.get("content") or "")
-                st.caption(source)
                 st.divider()
 
 

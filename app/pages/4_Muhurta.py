@@ -374,8 +374,3 @@ else:
     st.write("; ".join(cautions) if cautions else t(language, "none"))
     st.markdown(f"**{t(language, 'recommendation')}**")
     st.write(interpretation.get("final_recommendation") or "")
-    sources = interpretation.get("sources") or []
-    if sources:
-        with st.expander(t(language, "sources")):
-            for src in sources:
-                st.caption(f"{src.get('source_file') or ''} · {src.get('source_heading') or ''}")

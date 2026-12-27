@@ -249,7 +249,6 @@ def rule_picker_rows(
                 "Sign": entry.get("sign") or "—",
                 "House from Moon": entry.get("house_from_moon"),
                 "Gati": format_gati(entry.get("gati")),
-                "Source": entry.get("source") or "—",
                 "RAG note": preview or "(none)",
                 "_key": entry["key"],
             }
@@ -405,7 +404,6 @@ def chesta_note_rows(rules: list[dict[str, Any]] | None) -> list[dict[str, Any]]
             rows.append(
                 {
                     "Planet": item.get("planet"),
-                    "Source": source,
                     "Gati note": content[:220] + ("…" if len(content) > 220 else ""),
                 }
             )

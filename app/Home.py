@@ -51,6 +51,7 @@ with st.sidebar:
     st.write("Report:", "yes" if report else "no")
     st.divider()
     st.page_link("pages/4_Muhurta.py", label="Muhūrta")
+    st.page_link("pages/5_Calendario_Contenido.py", label="Calendario de contenido")
 
 col1, col2, col3 = st.columns(3)
 with col1:

@@ -18,6 +18,9 @@ SESSION_KEYS = (
     "muhurta_location",
     "muhurta_selected_rank",
     "muhurta_places",
+    "content_geocode",
+    "content_location",
+    "content_result",
 )
 
 
